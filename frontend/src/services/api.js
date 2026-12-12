@@ -103,4 +103,14 @@ export const api = {
     apiRequest(`/api/employees/${id}`, {
       method: "DELETE",
     }),
+
+  // Employee Work History
+  recordClientWork: (clientId, work) =>
+    apiRequest(`/api/clients/${clientId}/work-history`, {
+      method: "POST",
+      body: work,
+    }),
+
+  getEmployeeWorkHistory: (employeeId) =>
+    apiRequest(`/api/employees/${employeeId}/work-history`),
 };

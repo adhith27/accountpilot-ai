@@ -297,3 +297,69 @@ export async function assignClient(clientId, employeeId, notes, auth, req) {
     };
   });
 }
+
+export async function recordClientWork(clientId, data, auth, req) {
+  const client = await prisma.client.findFirst({
+    where: {
+      id: clientId,
+      firmId: auth.firmId,
+    },
+    select: {
+      id: true,
+      name: true,
+      assignedToUserId: true,
+    },
+  });
+
+  if (!client) {
+    throw appError("Client not found.", 404);
+  }
+
+  if (
+    !["OWNER", "ADMIN"].includes(auth.role) &&
+    client.assignedToUserId !== auth.userId
+  ) {
+    throw appError(
+      "You can record work only for clients assigned to you.",
+      403,
+    );
+  }
+
+  return prisma.$transaction(async (tx) => {
+    const history = await tx.clientWorkHistory.create({
+      data: {
+        firmId: auth.firmId,
+        clientId,
+        performedByUserId: auth.userId,
+        action: data.action,
+        description: data.description,
+      },
+      include: {
+        performedBy: {
+          select: {
+            id: true,
+            fullName: true,
+          },
+        },
+      },
+    });
+
+    await tx.auditLog.create({
+      data: {
+        firmId: auth.firmId,
+        actorUserId: auth.userId,
+        action: "CLIENT_WORK_RECORDED",
+        entityType: "ClientWorkHistory",
+        entityId: history.id,
+        metadata: {
+          clientId,
+          clientName: client.name,
+          workType: data.action,
+        },
+        ipAddress: req.ip || null,
+      },
+    });
+
+    return history;
+  });
+}

@@ -1,3 +1,4 @@
+//
 import { z } from "zod";
 
 const gstinSchema = z
@@ -39,4 +40,17 @@ export const clientIdSchema = z.object({
 export const assignClientSchema = z.object({
   employeeId: z.string().uuid(),
   notes: z.string().trim().max(500).optional(),
+});
+
+// Employee work-history validation
+export const createWorkHistorySchema = z.object({
+  action: z.enum([
+    "DOCUMENT_REVIEW",
+    "BANK_RECONCILIATION",
+    "INVOICE_VERIFICATION",
+    "GST_REVIEW",
+    "LEDGER_VERIFICATION",
+    "OTHER",
+  ]),
+  description: z.string().trim().min(5).max(1000),
 });

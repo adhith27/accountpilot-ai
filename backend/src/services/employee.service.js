@@ -250,3 +250,51 @@ export async function removeEmployee(employeeId, auth, req) {
     });
   });
 }
+
+export async function getEmployeeWorkHistory(employeeId, firmId) {
+  // Confirm that this employee belongs to the requested firm.
+  const membership = await prisma.firmMembership.findFirst({
+    where: {
+      userId: employeeId,
+      firmId,
+    },
+    select: {
+      user: {
+        select: {
+          id: true,
+          fullName: true,
+          email: true,
+        },
+      },
+    },
+  });
+
+  if (!membership) {
+    throw appError("Employee not found in this firm.", 404);
+  }
+
+  const history = await prisma.clientWorkHistory.findMany({
+    where: {
+      firmId,
+      performedByUserId: employeeId,
+    },
+    orderBy: {
+      createdAt: "desc",
+    },
+    include: {
+      client: {
+        select: {
+          id: true,
+          clientCode: true,
+          name: true,
+        },
+      },
+    },
+  });
+
+  return {
+    employee: membership.user,
+    count: history.length,
+    history,
+  };
+}

@@ -9,6 +9,7 @@ import {
   getClientDetails,
   editClient,
   assignClientToEmployee,
+  addClientWorkHistory,
 } from "../controllers/client.controller.js";
 
 const router = Router();
@@ -30,5 +31,7 @@ router.post(
   requireRole("OWNER", "ADMIN"),
   assignClientToEmployee,
 );
+// Authenticated employees can record work for eligible clients.
+router.post("/:id/work-history", addClientWorkHistory);
 
 export default router;

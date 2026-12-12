@@ -805,3 +805,26 @@
     flex-direction: column;
   }
 }
+.employee-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.view-history-button {
+  display: inline-block;
+  padding: 8px 10px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: #29477f;
+  font-weight: 700;
+  cursor: pointer;
+  pointer-events: auto;
+}
+
+.view-history-button:hover {
+  background: #eef3ff;
+  text-decoration: underline;
+}

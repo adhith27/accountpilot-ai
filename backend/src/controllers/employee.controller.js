@@ -9,6 +9,7 @@ import {
   listEmployees,
   changeEmployeeRole,
   removeEmployee,
+  getEmployeeWorkHistory,
 } from "../services/employee.service.js";
 
 function handleError(res, error, action) {
@@ -113,5 +114,30 @@ export async function deleteEmployee(req, res) {
     });
   } catch (error) {
     return handleError(res, error, "Employee removal");
+  }
+}
+
+export async function getEmployeeWorkHistoryDetails(req, res) {
+  const validation = employeeIdSchema.safeParse(req.params);
+
+  if (!validation.success) {
+    return res.status(400).json({
+      success: false,
+      message: "Invalid employee ID.",
+    });
+  }
+
+  try {
+    const result = await getEmployeeWorkHistory(
+      validation.data.id,
+      req.auth.firmId,
+    );
+
+    return res.status(200).json({
+      success: true,
+      data: result,
+    });
+  } catch (error) {
+    return handleError(res, error, "Employee work-history retrieval");
   }
 }

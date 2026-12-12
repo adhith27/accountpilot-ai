@@ -33,7 +33,12 @@ export default function Clients() {
 
   const [employeeId, setEmployeeId] = useState("");
   const [assignmentNotes, setAssignmentNotes] = useState("");
+  const [workForm, setWorkForm] = useState({
+    action: "DOCUMENT_REVIEW",
+    description: "",
+  });
 
+  const [recordingWork, setRecordingWork] = useState(false);
   const loadClients = useCallback(async () => {
     try {
       setLoading(true);
@@ -126,6 +131,32 @@ export default function Clients() {
       setError(err.message || "Unable to assign client.");
     } finally {
       setSaving(false);
+    }
+  }
+  async function handleRecordWork(event) {
+    event.preventDefault();
+
+    if (!selectedClient) return;
+
+    try {
+      setRecordingWork(true);
+      setError("");
+      setSuccess("");
+
+      await api.recordClientWork(selectedClient.id, workForm);
+
+      setWorkForm({
+        action: "DOCUMENT_REVIEW",
+        description: "",
+      });
+
+      setSuccess("Work history recorded successfully.");
+
+      await handleViewClient(selectedClient.id);
+    } catch (err) {
+      setError(err.message || "Unable to record work.");
+    } finally {
+      setRecordingWork(false);
     }
   }
 
@@ -453,6 +484,58 @@ export default function Clients() {
               </form>
             </div>
           )}
+
+<div className="assignment-section">
+  <h3>Record completed work</h3>
+  <p className="muted">
+    Record the work performed for this client. Your account and the date
+    will be recorded automatically.
+  </p>
+
+  <form className="assignment-form" onSubmit={handleRecordWork}>
+    <label htmlFor="workAction">Work category</label>
+
+    <select
+      id="workAction"
+      value={workForm.action}
+      onChange={(e) =>
+        setWorkForm({ ...workForm, action: e.target.value })
+      }
+      required
+    >
+      <option value="DOCUMENT_REVIEW">Document review</option>
+      <option value="BANK_RECONCILIATION">Bank reconciliation</option>
+      <option value="INVOICE_VERIFICATION">Invoice verification</option>
+      <option value="GST_REVIEW">GST review</option>
+      <option value="LEDGER_VERIFICATION">Ledger verification</option>
+      <option value="OTHER">Other</option>
+    </select>
+
+    <label htmlFor="workDescription">Work description</label>
+
+    <textarea
+      id="workDescription"
+      value={workForm.description}
+      onChange={(e) =>
+        setWorkForm({ ...workForm, description: e.target.value })
+      }
+      minLength={5}
+      maxLength={1000}
+      rows={4}
+      placeholder="Describe the work you completed..."
+      required
+    />
+
+    <button
+      className="primary-button form-submit"
+      type="submit"
+      disabled={recordingWork}
+    >
+      {recordingWork ? "Recording..." : "Record work"}
+    </button>
+  </form>
+</div>
+
 
           <div className="history-section">
             <h3>Client work history</h3>

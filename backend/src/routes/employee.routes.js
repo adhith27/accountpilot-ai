@@ -8,16 +8,20 @@ import {
   getEmployees,
   updateEmployeeRole,
   deleteEmployee,
+  getEmployeeWorkHistoryDetails,
 } from "../controllers/employee.controller.js";
 
 const router = Router();
 
-// Every employee-management endpoint requires authentication.
 router.use(requireAuth);
 
-// Owner and admin can view and manage employees,
-// subject to additional checks inside the service.
 router.get("/", requireRole("OWNER", "ADMIN"), getEmployees);
+
+router.get(
+  "/:id/work-history",
+  requireRole("OWNER", "ADMIN"),
+  getEmployeeWorkHistoryDetails,
+);
 
 router.post("/", requireRole("OWNER", "ADMIN"), addEmployee);
 

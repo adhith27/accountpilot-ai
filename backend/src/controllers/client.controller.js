@@ -3,6 +3,7 @@ import {
   updateClientSchema,
   clientIdSchema,
   assignClientSchema,
+  createWorkHistorySchema,
 } from "../validators/client.validator.js";
 
 import {
@@ -11,6 +12,7 @@ import {
   getClient,
   updateClient,
   assignClient,
+  recordClientWork,
 } from "../services/client.service.js";
 
 function handleError(res, error, action) {
@@ -146,5 +148,35 @@ export async function assignClientToEmployee(req, res) {
     });
   } catch (error) {
     return handleError(res, error, "Client assignment");
+  }
+}
+
+export async function addClientWorkHistory(req, res) {
+  const idValidation = clientIdSchema.safeParse(req.params);
+  const bodyValidation = createWorkHistorySchema.safeParse(req.body);
+
+  if (!idValidation.success || !bodyValidation.success) {
+    return res.status(400).json({
+      success: false,
+      message: "Invalid client ID or work-history information.",
+      errors: bodyValidation.success ? undefined : bodyValidation.error.issues,
+    });
+  }
+
+  try {
+    const history = await recordClientWork(
+      idValidation.data.id,
+      bodyValidation.data,
+      req.auth,
+      req,
+    );
+
+    return res.status(201).json({
+      success: true,
+      message: "Work history recorded successfully.",
+      data: history,
+    });
+  } catch (error) {
+    return handleError(res, error, "Work history recording");
   }
 }
