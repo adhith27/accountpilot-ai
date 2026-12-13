@@ -1,0 +1,116 @@
+const API_BASE_URL = import.meta.env.VITE_API_URL || "http://localhost:5001";
+
+export async function apiRequest(endpoint, options = {}) {
+  const { headers = {}, body, ...restOptions } = options;
+
+  const response = await fetch(`${API_BASE_URL}${endpoint}`, {
+    ...restOptions,
+    credentials: "include",
+    headers: {
+      ...(body !== undefined ? { "Content-Type": "application/json" } : {}),
+      ...headers,
+    },
+    ...(body !== undefined
+      ? {
+          body: typeof body === "string" ? body : JSON.stringify(body),
+        }
+      : {}),
+  });
+
+  const contentType = response.headers.get("content-type");
+
+  const data = contentType?.includes("application/json")
+    ? await response.json()
+    : null;
+
+  if (!response.ok) {
+    const error = new Error(
+      data?.message || `Request failed (${response.status})`,
+    );
+
+    error.status = response.status;
+    error.data = data;
+
+    throw error;
+  }
+
+  return data;
+}
+
+export const api = {
+  // System
+  health: () => apiRequest("/api/health"),
+
+  // Authentication
+  login: (credentials) =>
+    apiRequest("/api/auth/login", {
+      method: "POST",
+      body: credentials,
+    }),
+
+  register: (firmDetails) =>
+    apiRequest("/api/auth/register", {
+      method: "POST",
+      body: firmDetails,
+    }),
+
+  logout: () =>
+    apiRequest("/api/auth/logout", {
+      method: "POST",
+    }),
+
+  currentUser: () => apiRequest("/api/auth/me"),
+
+  // Clients
+  getClients: () => apiRequest("/api/clients"),
+
+  getClient: (id) => apiRequest(`/api/clients/${id}`),
+
+  createClient: (client) =>
+    apiRequest("/api/clients", {
+      method: "POST",
+      body: client,
+    }),
+
+  updateClient: (id, client) =>
+    apiRequest(`/api/clients/${id}`, {
+      method: "PATCH",
+      body: client,
+    }),
+
+  assignClient: (id, assignment) =>
+    apiRequest(`/api/clients/${id}/assign`, {
+      method: "POST",
+      body: assignment,
+    }),
+
+  // Employees
+  getEmployees: () => apiRequest("/api/employees"),
+
+  createEmployee: (employee) =>
+    apiRequest("/api/employees", {
+      method: "POST",
+      body: employee,
+    }),
+
+  updateEmployeeRole: (id, role) =>
+    apiRequest(`/api/employees/${id}/role`, {
+      method: "PATCH",
+      body: { role },
+    }),
+
+  removeEmployee: (id) =>
+    apiRequest(`/api/employees/${id}`, {
+      method: "DELETE",
+    }),
+
+  // Employee Work History
+  recordClientWork: (clientId, work) =>
+    apiRequest(`/api/clients/${clientId}/work-history`, {
+      method: "POST",
+      body: work,
+    }),
+
+  getEmployeeWorkHistory: (employeeId) =>
+    apiRequest(`/api/employees/${employeeId}/work-history`),
+};
