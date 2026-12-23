@@ -1,0 +1,308 @@
+import { randomUUID, createHash } from "node:crypto";
+import { mkdir, writeFile, unlink } from "node:fs/promises";
+import { fileURLToPath } from "node:url";
+import path from "node:path";
+
+import { fileTypeFromBuffer } from "file-type";
+import { prisma } from "../config/database.js";
+
+const STORAGE_ROOT = fileURLToPath(
+  new URL("../../storage/documents/", import.meta.url),
+);
+
+const ALLOWED_FILE_TYPES = {
+  "application/pdf": "pdf",
+  "image/jpeg": "jpg",
+  "image/png": "png",
+};
+
+const ALLOWED_DOCUMENT_TYPES = new Set([
+  "BANK_STATEMENT",
+  "INVOICE",
+  "LEDGER",
+  "GST_RETURN",
+  "OTHER",
+]);
+
+function appError(message, statusCode) {
+  const error = new Error(message);
+  error.statusCode = statusCode;
+  return error;
+}
+
+function safeDisplayName(originalName) {
+  const baseName = path.basename(originalName || "document");
+  const cleaned = baseName
+    .replace(/[\u0000-\u001f\u007f]/g, "")
+    .replace(/[<>:"/\\|?*]/g, "_")
+    .trim();
+
+  return (cleaned || "document").slice(0, 180);
+}
+
+async function verifyClientAccess(clientId, auth) {
+  const client = await prisma.client.findFirst({
+    where: {
+      id: clientId,
+      firmId: auth.firmId,
+    },
+    select: {
+      id: true,
+      name: true,
+      assignedToUserId: true,
+    },
+  });
+
+  if (!client) {
+    throw appError("Client not found.", 404);
+  }
+
+  if (
+    !["OWNER", "ADMIN"].includes(auth.role) &&
+    client.assignedToUserId !== auth.userId
+  ) {
+    throw appError(
+      "You can only upload documents for clients assigned to you.",
+      403,
+    );
+  }
+
+  return client;
+}
+
+export async function uploadDocument(file, clientId, documentType, auth, req) {
+  if (!file) {
+    throw appError("Please select a document to upload.", 400);
+  }
+
+  if (!clientId) {
+    throw appError("A client ID is required.", 400);
+  }
+
+  if (file.size <= 0) {
+    throw appError("The uploaded file is empty.", 400);
+  }
+
+  if (file.size > 10 * 1024 * 1024) {
+    throw appError("File size cannot exceed 10 MB.", 413);
+  }
+
+  if (documentType !== undefined && !ALLOWED_DOCUMENT_TYPES.has(documentType)) {
+    throw appError("Invalid document type.", 400);
+  }
+
+  const client = await verifyClientAccess(clientId, auth);
+
+  // Verify the actual file signature, not just the supplied MIME type.
+  const detectedType = await fileTypeFromBuffer(file.buffer);
+
+  if (!detectedType || !ALLOWED_FILE_TYPES[detectedType.mime]) {
+    throw appError(
+      "Unsupported or invalid file content. Upload a valid PDF, JPG or PNG.",
+      400,
+    );
+  }
+
+  if (detectedType.mime !== file.mimetype) {
+    throw appError(
+      "The file content does not match its declared file type.",
+      400,
+    );
+  }
+
+  const checksum = createHash("sha256").update(file.buffer).digest("hex");
+
+  // Detect an existing identical file for this firm and client.
+  const duplicate = await prisma.document.findFirst({
+    where: {
+      firmId: auth.firmId,
+      clientId,
+      checksum,
+    },
+    select: {
+      id: true,
+      fileName: true,
+    },
+  });
+
+  if (duplicate) {
+    throw appError(
+      "This document has already been uploaded for this client.",
+      409,
+    );
+  }
+
+  const extension = ALLOWED_FILE_TYPES[detectedType.mime];
+  const storageFileName = `${randomUUID()}.${extension}`;
+
+  const relativeStorageKey = [auth.firmId, clientId, storageFileName].join("/");
+
+  const absoluteStoragePath = path.join(
+    STORAGE_ROOT,
+    auth.firmId,
+    clientId,
+    storageFileName,
+  );
+
+  let fileSaved = false;
+
+  try {
+    await mkdir(path.dirname(absoluteStoragePath), {
+      recursive: true,
+    });
+
+    await writeFile(absoluteStoragePath, file.buffer, {
+      flag: "wx",
+    });
+
+    fileSaved = true;
+
+    const document = await prisma.$transaction(async (tx) => {
+      const createdDocument = await tx.document.create({
+        data: {
+          firmId: auth.firmId,
+          clientId,
+          uploadedByUserId: auth.userId,
+          fileName: safeDisplayName(file.originalname),
+          storageKey: relativeStorageKey,
+          mimeType: detectedType.mime,
+          fileSize: BigInt(file.size),
+          checksum,
+          documentType: documentType || "OTHER",
+          status: "UPLOADED",
+        },
+      });
+
+      await tx.auditLog.create({
+        data: {
+          firmId: auth.firmId,
+          actorUserId: auth.userId,
+          action: "DOCUMENT_UPLOADED",
+          entityType: "Document",
+          entityId: createdDocument.id,
+          metadata: {
+            clientId,
+            clientName: client.name,
+            fileName: createdDocument.fileName,
+            mimeType: createdDocument.mimeType,
+            fileSize: file.size,
+            documentType: createdDocument.documentType,
+            checksum,
+          },
+          ipAddress: req.ip || null,
+        },
+      });
+
+      return createdDocument;
+    });
+
+    // Convert BigInt so Express can serialize the response as JSON.
+    return {
+      ...document,
+      fileSize: Number(document.fileSize),
+    };
+  } catch (error) {
+    // Do not leave an orphaned file if the database operation fails.
+    if (fileSaved) {
+      try {
+        await unlink(absoluteStoragePath);
+      } catch (cleanupError) {
+        console.error("Document cleanup failed:", cleanupError);
+      }
+    }
+
+    throw error;
+  }
+}
+
+export async function listDocuments(auth, clientId = null) {
+  const where = {
+    firmId: auth.firmId,
+  };
+
+  if (clientId) {
+    where.clientId = clientId;
+  }
+
+  // Accountants and other non-admin roles can only
+  // access documents belonging to their assigned clients.
+  if (!["OWNER", "ADMIN"].includes(auth.role)) {
+    where.client = {
+      assignedToUserId: auth.userId,
+    };
+  }
+
+  const documents = await prisma.document.findMany({
+    where,
+    select: {
+      id: true,
+      clientId: true,
+      fileName: true,
+      mimeType: true,
+      fileSize: true,
+      documentType: true,
+      status: true,
+      uploadedAt: true,
+      updatedAt: true,
+      client: {
+        select: {
+          name: true,
+        },
+      },
+    },
+    orderBy: {
+      uploadedAt: "desc",
+    },
+    take: 100,
+  });
+
+  return documents.map((document) => ({
+    ...document,
+    fileSize: Number(document.fileSize),
+  }));
+}
+
+export async function getDocumentForDownload(documentId, auth) {
+  if (!documentId) {
+    throw appError("Document ID is required.", 400);
+  }
+
+  const where = {
+    id: documentId,
+    firmId: auth.firmId,
+  };
+
+  if (!["OWNER", "ADMIN"].includes(auth.role)) {
+    where.client = {
+      assignedToUserId: auth.userId,
+    };
+  }
+
+  const document = await prisma.document.findFirst({
+    where,
+    select: {
+      id: true,
+      fileName: true,
+      mimeType: true,
+      storageKey: true,
+    },
+  });
+
+  if (!document) {
+    throw appError("Document not found.", 404);
+  }
+
+  const absolutePath = path.resolve(STORAGE_ROOT, document.storageKey);
+
+  // Prevent path traversal outside the private storage directory.
+  const relativePath = path.relative(STORAGE_ROOT, absolutePath);
+
+  if (relativePath.startsWith("..") || path.isAbsolute(relativePath)) {
+    throw appError("Invalid document storage location.", 500);
+  }
+
+  return {
+    ...document,
+    absolutePath,
+  };
+}

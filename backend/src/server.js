@@ -8,6 +8,7 @@ import { prisma } from "./config/database.js";
 import authRoutes from "./routes/auth.routes.js";
 import employeeRoutes from "./routes/employee.routes.js";
 import clientRoutes from "./routes/client.routes.js";
+import documentRoutes from "./routes/document.routes.js";
 const app = express();
 
 // Security middleware
@@ -28,6 +29,7 @@ app.use(cookieParser());
 app.use("/api/auth", authRoutes);
 app.use("/api/employees", employeeRoutes);
 app.use("/api/clients", clientRoutes);
+app.use("/api/documents", documentRoutes);
 // Basic health check
 app.get("/api/health", (req, res) => {
   res.json({

@@ -29,7 +29,9 @@ export default function Dashboard() {
     Employees
   </Link>
 )}
-        <div className="sidebar-link">Documents</div>
+        <Link to="/documents" className="sidebar-link">
+  Documents
+</Link>
         <div className="sidebar-link">Reconciliation</div>
         <div className="sidebar-link">Reports</div>
 

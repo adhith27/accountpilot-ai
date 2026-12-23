@@ -16,6 +16,7 @@ import Dashboard from "./pages/Dashboard";
 import "./App.css";
 import Clients from "./pages/Clients";
 import Employees from "./pages/Employees";
+import Documents from "./pages/Documents";
 function App() {
   return (
     <BrowserRouter>
@@ -33,6 +34,7 @@ function App() {
 </Route>
 
           <Route path="*" element={<Navigate to="/dashboard" replace />} />
+          <Route path="/documents" element={<Documents />} />
 
         </Routes>
       </AuthProvider>

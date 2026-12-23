@@ -3,16 +3,28 @@ const API_BASE_URL = import.meta.env.VITE_API_URL || "http://localhost:5001";
 export async function apiRequest(endpoint, options = {}) {
   const { headers = {}, body, ...restOptions } = options;
 
+  const isFormData = body instanceof FormData;
+
+  const requestHeaders = {
+    ...headers,
+  };
+
+  if (body !== undefined && !isFormData) {
+    requestHeaders["Content-Type"] = "application/json";
+  }
+
   const response = await fetch(`${API_BASE_URL}${endpoint}`, {
     ...restOptions,
     credentials: "include",
-    headers: {
-      ...(body !== undefined ? { "Content-Type": "application/json" } : {}),
-      ...headers,
-    },
+    headers: requestHeaders,
+
     ...(body !== undefined
       ? {
-          body: typeof body === "string" ? body : JSON.stringify(body),
+          body: isFormData
+            ? body
+            : typeof body === "string"
+              ? body
+              : JSON.stringify(body),
         }
       : {}),
   });
@@ -113,4 +125,18 @@ export const api = {
 
   getEmployeeWorkHistory: (employeeId) =>
     apiRequest(`/api/employees/${employeeId}/work-history`),
+
+  // Document Management
+  getDocuments: (clientId) =>
+    apiRequest(
+      clientId
+        ? `/api/documents?clientId=${encodeURIComponent(clientId)}`
+        : "/api/documents",
+    ),
+
+  uploadDocument: (formData) =>
+    apiRequest("/api/documents", {
+      method: "POST",
+      body: formData,
+    }),
 };
