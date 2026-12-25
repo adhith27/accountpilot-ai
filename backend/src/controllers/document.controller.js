@@ -2,6 +2,8 @@ import {
   uploadDocument,
   listDocuments,
   getDocumentForDownload,
+  processDocumentWithOcr,
+  reviewDocumentClassification,
 } from "../services/document.service.js";
 
 function handleError(res, error) {
@@ -85,6 +87,43 @@ export async function downloadDocument(req, res) {
         success: false,
         message: "Unable to download document.",
       });
+    });
+  } catch (error) {
+    return handleError(res, error);
+  }
+}
+export async function processDocument(req, res) {
+  try {
+    const document = await processDocumentWithOcr(
+      req.params.documentId,
+      req.auth,
+    );
+
+    return res.status(200).json({
+      success: true,
+      message: "Document OCR processing completed.",
+      data: document,
+    });
+  } catch (error) {
+    return handleError(res, error);
+  }
+}
+
+export async function reviewDocument(req, res) {
+  try {
+    const { finalDocumentType } = req.body;
+
+    const document = await reviewDocumentClassification(
+      req.params.documentId,
+      finalDocumentType,
+      req.auth,
+      req,
+    );
+
+    return res.status(200).json({
+      success: true,
+      message: "Document classification reviewed successfully.",
+      data: document,
     });
   } catch (error) {
     return handleError(res, error);

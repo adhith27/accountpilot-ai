@@ -6,6 +6,8 @@ import {
   addDocument,
   getDocuments,
   downloadDocument,
+  processDocument,
+  reviewDocument,
 } from "../controllers/document.controller.js";
 
 const router = Router();
@@ -16,5 +18,7 @@ router.get("/", getDocuments);
 // Upload a document for an accessible client.
 router.get("/:documentId/download", downloadDocument);
 router.post("/", uploadSingleDocument, addDocument);
+router.post("/:documentId/process", processDocument);
+router.patch("/:documentId/review", reviewDocument);
 
 export default router;

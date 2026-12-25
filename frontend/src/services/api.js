@@ -133,6 +133,16 @@ export const api = {
         ? `/api/documents?clientId=${encodeURIComponent(clientId)}`
         : "/api/documents",
     ),
+  processDocument: (documentId) =>
+    apiRequest(`/api/documents/${encodeURIComponent(documentId)}/process`, {
+      method: "POST",
+    }),
+
+  reviewDocument: (documentId, finalDocumentType) =>
+    apiRequest(`/api/documents/${encodeURIComponent(documentId)}/review`, {
+      method: "PATCH",
+      body: { finalDocumentType },
+    }),
 
   uploadDocument: (formData) =>
     apiRequest("/api/documents", {

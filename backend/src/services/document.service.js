@@ -1,5 +1,5 @@
 import { randomUUID, createHash } from "node:crypto";
-import { mkdir, writeFile, unlink } from "node:fs/promises";
+import { mkdir, writeFile, unlink, readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 
@@ -242,8 +242,10 @@ export async function listDocuments(auth, clientId = null) {
       fileSize: true,
       documentType: true,
       status: true,
+      extractedData: true,
       uploadedAt: true,
       updatedAt: true,
+
       client: {
         select: {
           name: true,
@@ -305,4 +307,263 @@ export async function getDocumentForDownload(documentId, auth) {
     ...document,
     absolutePath,
   };
+}
+
+export async function processDocumentWithOcr(documentId, auth) {
+  if (!documentId) {
+    throw appError("Document ID is required.", 400);
+  }
+
+  // Find document within the authenticated user's firm.
+  const where = {
+    id: documentId,
+    firmId: auth.firmId,
+  };
+
+  // Restrict non-admin users to their assigned clients.
+  if (!["OWNER", "ADMIN"].includes(auth.role)) {
+    where.client = {
+      assignedToUserId: auth.userId,
+    };
+  }
+
+  const document = await prisma.document.findFirst({
+    where,
+    select: {
+      id: true,
+      fileName: true,
+      storageKey: true,
+      mimeType: true,
+      documentType: true,
+      status: true,
+    },
+  });
+
+  if (!document) {
+    throw appError("Document not found.", 404);
+  }
+
+  if (["PROCESSING", "PROCESSED"].includes(document.status)) {
+    throw appError(
+      `Document is already ${document.status.toLowerCase()}.`,
+      409,
+    );
+  }
+
+  const absolutePath = path.resolve(STORAGE_ROOT, document.storageKey);
+  const relativePath = path.relative(STORAGE_ROOT, absolutePath);
+
+  // Prevent path traversal.
+  if (relativePath.startsWith("..") || path.isAbsolute(relativePath)) {
+    throw appError("Invalid document storage location.", 500);
+  }
+
+  // Mark document as processing.
+  await prisma.document.update({
+    where: { id: document.id },
+    data: { status: "PROCESSING" },
+  });
+
+  try {
+    const fileBuffer = await readFile(absolutePath);
+
+    const formData = new FormData();
+
+    formData.append(
+      "file",
+      new Blob([fileBuffer], {
+        type: document.mimeType,
+      }),
+      document.fileName,
+    );
+
+    const aiServiceUrl = (
+      process.env.AI_SERVICE_URL || "http://127.0.0.1:8000"
+    ).replace(/\/+$/, "");
+
+    const response = await fetch(`${aiServiceUrl}/ocr/extract`, {
+      method: "POST",
+      body: formData,
+      signal: AbortSignal.timeout(120000),
+    });
+
+    const result = await response.json();
+
+    if (!response.ok || !result.success) {
+      throw new Error(
+        result.detail || result.message || "AI processing failed.",
+      );
+    }
+
+    if (!result.extraction || !result.classification) {
+      throw new Error("OCR or document classification result is missing.");
+    }
+
+    // Keep the original accountant-selected category.
+    // Store automatic prediction separately for review.
+    const updatedDocument = await prisma.document.update({
+      where: { id: document.id },
+      data: {
+        status: "PROCESSED",
+
+        extractedData: {
+          ...result.extraction,
+
+          classification: result.classification,
+
+          processedAt: new Date().toISOString(),
+        },
+      },
+      select: {
+        id: true,
+        fileName: true,
+        documentType: true,
+        status: true,
+        extractedData: true,
+        updatedAt: true,
+      },
+    });
+
+    return updatedDocument;
+  } catch (error) {
+    // Allow failed documents to be retried.
+    await prisma.document
+      .update({
+        where: { id: document.id },
+        data: { status: "FAILED" },
+      })
+      .catch((updateError) => {
+        console.error("Unable to update document failure status:", updateError);
+      });
+
+    console.error("Document processing failed:", error);
+
+    throw appError(
+      "Document OCR and classification failed. Please try again.",
+      502,
+    );
+  }
+}
+
+export async function reviewDocumentClassification(
+  documentId,
+  finalDocumentType,
+  auth,
+  req,
+) {
+  if (!["OWNER", "ADMIN", "REVIEWER"].includes(auth.role)) {
+    throw appError(
+      "You do not have permission to review document classifications.",
+      403,
+    );
+  }
+
+  if (!documentId) {
+    throw appError("Document ID is required.", 400);
+  }
+
+  if (!ALLOWED_DOCUMENT_TYPES.has(finalDocumentType)) {
+    throw appError("Invalid document category.", 400);
+  }
+
+  const document = await prisma.document.findFirst({
+    where: {
+      id: documentId,
+      firmId: auth.firmId,
+    },
+    select: {
+      id: true,
+      firmId: true,
+      clientId: true,
+      documentType: true,
+      status: true,
+      extractedData: true,
+    },
+  });
+
+  if (!document) {
+    throw appError("Document not found.", 404);
+  }
+
+  if (document.status !== "PROCESSED") {
+    throw appError(
+      "Only successfully processed documents can be reviewed.",
+      400,
+    );
+  }
+
+  const extractedData =
+    document.extractedData &&
+    typeof document.extractedData === "object" &&
+    !Array.isArray(document.extractedData)
+      ? document.extractedData
+      : {};
+
+  if (!extractedData.classification) {
+    throw appError(
+      "Automatic classification is not available for this document.",
+      400,
+    );
+  }
+
+  const originalSelectedType = document.documentType;
+
+  const prediction = extractedData.classification.predicted_type;
+
+  const decision = finalDocumentType === prediction ? "ACCEPTED" : "CORRECTED";
+
+  const updatedExtractedData = {
+    ...extractedData,
+    humanReview: {
+      reviewed: true,
+      originalSelectedType,
+      predictedType: prediction,
+      finalDocumentType,
+      reviewedBy: auth.userId,
+      reviewedAt: new Date().toISOString(),
+      decision,
+    },
+  };
+
+  const updatedDocument = await prisma.$transaction(async (tx) => {
+    const updated = await tx.document.update({
+      where: {
+        id: document.id,
+      },
+      data: {
+        documentType: finalDocumentType,
+        extractedData: updatedExtractedData,
+      },
+      select: {
+        id: true,
+        fileName: true,
+        documentType: true,
+        status: true,
+        extractedData: true,
+        updatedAt: true,
+      },
+    });
+
+    await tx.auditLog.create({
+      data: {
+        firmId: auth.firmId,
+        actorUserId: auth.userId,
+        action: `DOCUMENT_CLASSIFICATION_${decision}`,
+        entityType: "Document",
+        entityId: document.id,
+        metadata: {
+          clientId: document.clientId,
+          originalSelectedType,
+          predictedType: prediction,
+          finalDocumentType,
+          decision,
+        },
+        ipAddress: req.ip || null,
+      },
+    });
+
+    return updated;
+  });
+
+  return updatedDocument;
 }
