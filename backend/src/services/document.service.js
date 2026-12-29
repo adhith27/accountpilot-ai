@@ -30,6 +30,17 @@ function appError(message, statusCode) {
   return error;
 }
 
+function getDocumentStoragePath(storageKey) {
+  const absolutePath = path.resolve(STORAGE_ROOT, storageKey);
+  const relativePath = path.relative(STORAGE_ROOT, absolutePath);
+
+  if (relativePath.startsWith("..") || path.isAbsolute(relativePath)) {
+    throw appError("Invalid document storage location.", 500);
+  }
+
+  return absolutePath;
+}
+
 function safeDisplayName(originalName) {
   const baseName = path.basename(originalName || "document");
   const cleaned = baseName
@@ -218,8 +229,8 @@ export async function uploadDocument(file, clientId, documentType, auth, req) {
 export async function listDocuments(auth, clientId = null) {
   const where = {
     firmId: auth.firmId,
+    isDeleted: false,
   };
-
   if (clientId) {
     where.clientId = clientId;
   }
@@ -272,6 +283,7 @@ export async function getDocumentForDownload(documentId, auth) {
   const where = {
     id: documentId,
     firmId: auth.firmId,
+    isDeleted: false,
   };
 
   if (!["OWNER", "ADMIN"].includes(auth.role)) {
@@ -318,8 +330,8 @@ export async function processDocumentWithOcr(documentId, auth) {
   const where = {
     id: documentId,
     firmId: auth.firmId,
+    isDeleted: false,
   };
-
   // Restrict non-admin users to their assigned clients.
   if (!["OWNER", "ADMIN"].includes(auth.role)) {
     where.client = {
@@ -470,6 +482,7 @@ export async function reviewDocumentClassification(
     where: {
       id: documentId,
       firmId: auth.firmId,
+      isDeleted: false,
     },
     select: {
       id: true,
@@ -566,4 +579,121 @@ export async function reviewDocumentClassification(
   });
 
   return updatedDocument;
+}
+
+export async function deleteDocument(documentId, reason, auth, req) {
+  if (!documentId) {
+    throw appError("Document ID is required.", 400);
+  }
+
+  if (!["OWNER", "ADMIN"].includes(auth.role)) {
+    throw appError(
+      "Only firm owners and administrators can delete documents.",
+      403,
+    );
+  }
+
+  const cleanReason = reason?.trim();
+
+  if (!cleanReason || cleanReason.length < 5) {
+    throw appError(
+      "Please provide a deletion reason of at least 5 characters.",
+      400,
+    );
+  }
+
+  if (cleanReason.length > 500) {
+    throw appError("Deletion reason cannot exceed 500 characters.", 400);
+  }
+
+  return prisma.$transaction(async (tx) => {
+    const document = await tx.document.findFirst({
+      where: {
+        id: documentId,
+        firmId: auth.firmId,
+        isDeleted: false,
+      },
+      select: {
+        id: true,
+        clientId: true,
+        fileName: true,
+        storageKey: true,
+        status: true,
+        documentType: true,
+      },
+    });
+
+    if (!document) {
+      throw appError("Document not found.", 404);
+    }
+
+    if (document.status === "PROCESSING") {
+      throw appError(
+        "A document currently being processed cannot be deleted.",
+        409,
+      );
+    }
+
+    const linkedRecords = await tx.financialRecord.count({
+      where: {
+        sourceDocumentId: document.id,
+      },
+    });
+
+    if (linkedRecords > 0) {
+      throw appError(
+        "This document is linked to financial records and cannot be deleted.",
+        409,
+      );
+    }
+
+    const updatedDocument = await tx.document.updateMany({
+      where: {
+        id: document.id,
+        firmId: auth.firmId,
+        isDeleted: false,
+        status: { not: "PROCESSING" },
+      },
+      data: {
+        isDeleted: true,
+        deletedAt: new Date(),
+        deletedByUserId: auth.userId,
+        deletionReason: cleanReason,
+      },
+    });
+
+    if (updatedDocument.count !== 1) {
+      throw appError(
+        "The document could not be deleted. Please refresh and try again.",
+        409,
+      );
+    }
+
+    await tx.auditLog.create({
+      data: {
+        firmId: auth.firmId,
+        actorUserId: auth.userId,
+        action: "DOCUMENT_DELETED",
+        entityType: "Document",
+        entityId: document.id,
+        metadata: {
+          clientId: document.clientId,
+          fileName: document.fileName,
+          documentType: document.documentType,
+          previousStatus: document.status,
+          reason: cleanReason,
+          deletionType: "SOFT_DELETE",
+        },
+        ipAddress: req.ip || null,
+      },
+    });
+
+    return {
+      id: document.id,
+      fileName: document.fileName,
+      isDeleted: true,
+      deletedAt: new Date(),
+      message: "Document deleted successfully.",
+    };
+  });
 }

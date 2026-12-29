@@ -264,8 +264,12 @@ export async function getEmployeeWorkHistory(employeeId, firmId) {
           id: true,
           fullName: true,
           email: true,
+          isActive: true,
+          createdAt: true,
         },
       },
+      role: true,
+      createdAt: true,
     },
   });
 
@@ -273,6 +277,7 @@ export async function getEmployeeWorkHistory(employeeId, firmId) {
     throw appError("Employee not found in this firm.", 404);
   }
 
+  // Retrieve work performed by the employee.
   const history = await prisma.clientWorkHistory.findMany({
     where: {
       firmId,
@@ -292,9 +297,116 @@ export async function getEmployeeWorkHistory(employeeId, firmId) {
     },
   });
 
+  // Retrieve assignments received or made by the employee.
+  const assignments = await prisma.clientAssignment.findMany({
+    where: {
+      firmId,
+      OR: [{ assignedToUserId: employeeId }, { assignedByUserId: employeeId }],
+    },
+    orderBy: {
+      assignedAt: "desc",
+    },
+    include: {
+      client: {
+        select: {
+          id: true,
+          clientCode: true,
+          name: true,
+        },
+      },
+      assignedTo: {
+        select: {
+          id: true,
+          fullName: true,
+        },
+      },
+      assignedBy: {
+        select: {
+          id: true,
+          fullName: true,
+        },
+      },
+    },
+  });
+
+  // Retrieve audit events directly associated with this employee.
+  const auditLogs = await prisma.auditLog.findMany({
+    where: {
+      firmId,
+      entityType: "User",
+      entityId: employeeId,
+    },
+    orderBy: {
+      createdAt: "desc",
+    },
+    include: {
+      actor: {
+        select: {
+          id: true,
+          fullName: true,
+        },
+      },
+    },
+    take: 200,
+  });
+
+  const workActivities = history.map((entry) => ({
+    id: `work-${entry.id}`,
+    source: "WORK_HISTORY",
+    action: entry.action,
+    description: entry.description || "Employee completed work.",
+    client: entry.client,
+    actor: { id: employeeId, fullName: membership.user.fullName },
+    createdAt: entry.createdAt,
+  }));
+
+  const assignmentActivities = assignments.map((entry) => {
+    const received = entry.assignedToUserId === employeeId;
+
+    return {
+      id: `assignment-${entry.id}`,
+      source: "CLIENT_ASSIGNMENT",
+      action: received
+        ? "CLIENT_ASSIGNED_TO_EMPLOYEE"
+        : "CLIENT_ASSIGNED_BY_EMPLOYEE",
+      description: received
+        ? `Assigned to ${membership.user.fullName} by ${entry.assignedBy?.fullName || "System"}.`
+        : `Assigned to ${entry.assignedTo.fullName}.`,
+      client: entry.client,
+      actor: received
+        ? entry.assignedBy
+        : { id: employeeId, fullName: membership.user.fullName },
+      createdAt: entry.assignedAt,
+      endedAt: entry.endedAt,
+      notes: entry.notes,
+    };
+  });
+
+  const auditActivities = auditLogs.map((entry) => ({
+    id: `audit-${entry.id}`,
+    source: "AUDIT_LOG",
+    action: entry.action,
+    description: entry.action.replaceAll("_", " "),
+    actor: entry.actor,
+    createdAt: entry.createdAt,
+    metadata: entry.metadata,
+  }));
+
+  const activityTimeline = [
+    ...workActivities,
+    ...assignmentActivities,
+    ...auditActivities,
+  ].sort(
+    (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
+  );
+
   return {
     employee: membership.user,
+    role: membership.role,
+    joinedAt: membership.createdAt,
     count: history.length,
     history,
+    activityTimeline,
+    activityCount: activityTimeline.length,
   };
 }

@@ -8,6 +8,7 @@ import {
   downloadDocument,
   processDocument,
   reviewDocument,
+  removeDocument,
 } from "../controllers/document.controller.js";
 
 const router = Router();
@@ -20,5 +21,6 @@ router.get("/:documentId/download", downloadDocument);
 router.post("/", uploadSingleDocument, addDocument);
 router.post("/:documentId/process", processDocument);
 router.patch("/:documentId/review", reviewDocument);
+router.delete("/:documentId", removeDocument);
 
 export default router;

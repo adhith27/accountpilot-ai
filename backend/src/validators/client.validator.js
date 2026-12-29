@@ -54,3 +54,7 @@ export const createWorkHistorySchema = z.object({
   ]),
   description: z.string().trim().min(5).max(1000),
 });
+export const updateClientStatusSchema = z.object({
+  status: z.enum(["ACTIVE", "INACTIVE"]),
+  reason: z.string().trim().max(500).optional(),
+});

@@ -4,6 +4,7 @@ import {
   clientIdSchema,
   assignClientSchema,
   createWorkHistorySchema,
+  updateClientStatusSchema,
 } from "../validators/client.validator.js";
 
 import {
@@ -13,6 +14,7 @@ import {
   updateClient,
   assignClient,
   recordClientWork,
+  updateClientStatus,
 } from "../services/client.service.js";
 
 function handleError(res, error, action) {
@@ -178,5 +180,37 @@ export async function addClientWorkHistory(req, res) {
     });
   } catch (error) {
     return handleError(res, error, "Work history recording");
+  }
+}
+export async function changeClientStatus(req, res) {
+  const idValidation = clientIdSchema.safeParse(req.params);
+  const bodyValidation = updateClientStatusSchema.safeParse(req.body);
+
+  if (!idValidation.success || !bodyValidation.success) {
+    return res.status(400).json({
+      success: false,
+      message: "Invalid client ID or status information.",
+      errors: bodyValidation.success ? undefined : bodyValidation.error.issues,
+    });
+  }
+
+  try {
+    const client = await updateClientStatus(
+      idValidation.data.id,
+      bodyValidation.data,
+      req.auth,
+      req,
+    );
+
+    return res.status(200).json({
+      success: true,
+      message:
+        client.status === "INACTIVE"
+          ? "Client deactivated successfully."
+          : "Client reactivated successfully.",
+      data: client,
+    });
+  } catch (error) {
+    return handleError(res, error, "Client status update");
   }
 }

@@ -561,6 +561,7 @@ export default function Employees() {
   // Employee work history
   const [selectedEmployee, setSelectedEmployee] = useState(null);
   const [workHistory, setWorkHistory] = useState([]);
+  const [activityTimeline, setActivityTimeline] = useState([]);
   const [historyLoading, setHistoryLoading] = useState(false);
   const [historyError, setHistoryError] = useState("");
 
@@ -669,35 +670,37 @@ export default function Employees() {
       setError(err.message || "Unable to remove employee.");
     }
   }
-
   async function handleViewWorkHistory(employee) {
     setSelectedEmployee(employee);
     setWorkHistory([]);
+    setActivityTimeline([]);
     setHistoryError("");
     setHistoryLoading(true);
-
+  
     try {
       const response = await api.getEmployeeWorkHistory(
         employee.user.id,
       );
-
+  
       if (!response?.success || !response?.data) {
-        throw new Error("Invalid work-history response from server.");
+        throw new Error("Invalid employee activity response.");
       }
-
+  
       setWorkHistory(response.data.history || []);
+      setActivityTimeline(response.data.activityTimeline || []);
     } catch (err) {
       setHistoryError(
-        err.message || "Unable to load employee work history.",
+        err.message || "Unable to load employee activity timeline.",
       );
     } finally {
       setHistoryLoading(false);
     }
   }
-
+  
   function closeWorkHistory() {
     setSelectedEmployee(null);
     setWorkHistory([]);
+    setActivityTimeline([]);
     setHistoryError("");
     setHistoryLoading(false);
   }
@@ -1046,45 +1049,82 @@ export default function Employees() {
             </button>
           </div>
 
-          {historyLoading ? (
-            <p className="empty-state">
-              Loading work history...
+          
+{historyLoading ? (
+  <p className="empty-state">
+    Loading employee activity...
+  </p>
+) : historyError ? (
+  <div className="alert-error">{historyError}</div>
+) : activityTimeline.length === 0 ? (
+  <p className="empty-state">
+    No activity has been recorded for this employee.
+  </p>
+) : (
+  <>
+    <p className="muted">
+      Total activity entries: {activityTimeline.length}
+    </p>
+
+    <div className="employee-activity-timeline">
+      {activityTimeline.map((entry) => (
+        <article
+          className="employee-activity-entry"
+          key={entry.id}
+        >
+          <div className="employee-activity-marker" />
+
+          <div className="employee-activity-content">
+            <div className="employee-activity-heading">
+              <strong>
+                {(entry.action || "ACTIVITY").replaceAll("_", " ")}
+              </strong>
+
+              <span className="activity-source">
+                {(entry.source || "ACTIVITY").replaceAll("_", " ")}
+              </span>
+            </div>
+
+            <p>
+              {entry.description || "No additional description."}
             </p>
-          ) : historyError ? (
-            <div className="alert-error">{historyError}</div>
-          ) : workHistory.length === 0 ? (
-            <p className="empty-state">
-              No recorded work found for this employee.
-            </p>
-          ) : (
-            <>
-              <p className="muted">
-                Total recorded entries: {workHistory.length}
-              </p>
 
-              {workHistory.map((entry) => (
-                <article className="history-entry" key={entry.id}>
-                  <strong>
-                    {entry.action.replaceAll("_", " ")}
-                  </strong>
+            {entry.client && (
+              <small>
+                Client: {entry.client.name}
+                {" "}({entry.client.clientCode || "—"})
+              </small>
+            )}
 
-                  <p>
-                    {entry.description || "No description provided."}
-                  </p>
+            {entry.actor && (
+              <small>
+                Performed by: {entry.actor.fullName || "System"}
+              </small>
+            )}
 
-                  <small>
-                    Client: {entry.client?.name || "Unknown client"}
-                    {" "}({entry.client?.clientCode || "—"})
-                  </small>
+            {entry.notes && (
+              <small>
+                Notes: {entry.notes}
+              </small>
+            )}
 
-                  <small>
-                    Recorded:{" "}
-                    {new Date(entry.createdAt).toLocaleString()}
-                  </small>
-                </article>
-              ))}
-            </>
-          )}
+            <small>
+              Date: {new Date(entry.createdAt).toLocaleString()}
+            </small>
+
+            {entry.endedAt && (
+              <small>
+                Assignment ended:{" "}
+                {new Date(entry.endedAt).toLocaleString()}
+              </small>
+            )}
+          </div>
+        </article>
+      ))}
+    </div>
+  </>
+)}
+
         </section>
       )}
     </main>

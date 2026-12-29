@@ -139,7 +139,68 @@ export async function getClient(clientId, auth) {
     throw appError("Client not found.", 404);
   }
 
-  return client;
+  // Retrieve audit events associated with this client.
+  const auditLogs = await prisma.auditLog.findMany({
+    where: {
+      firmId: auth.firmId,
+      entityType: "Client",
+      entityId: clientId,
+    },
+    orderBy: { createdAt: "desc" },
+    include: {
+      actor: {
+        select: {
+          id: true,
+          fullName: true,
+        },
+      },
+    },
+    take: 200,
+  });
+
+  // Convert work history into a common timeline format.
+  const workActivities = client.workHistory.map((entry) => ({
+    id: `work-${entry.id}`,
+    source: "WORK_HISTORY",
+    action: entry.action,
+    description: entry.description,
+    actor: entry.performedBy,
+    createdAt: entry.createdAt,
+    metadata: null,
+  }));
+
+  // Convert audit events into the same format.
+  const auditActivities = auditLogs.map((entry) => ({
+    id: `audit-${entry.id}`,
+    source: "AUDIT_LOG",
+    action: entry.action,
+    description: entry.action.replaceAll("_", " "),
+    actor: entry.actor,
+    createdAt: entry.createdAt,
+    metadata: entry.metadata,
+  }));
+
+  // Avoid duplicate events where the same action was written
+  // to both ClientWorkHistory and AuditLog.
+  const workEventKeys = new Set(
+    client.workHistory.map(
+      (entry) => `${entry.action}:${new Date(entry.createdAt).getTime()}`,
+    ),
+  );
+
+  const uniqueAuditActivities = auditActivities.filter((entry) => {
+    const key = `${entry.action}:${new Date(entry.createdAt).getTime()}`;
+    return !workEventKeys.has(key);
+  });
+
+  const activityTimeline = [...workActivities, ...uniqueAuditActivities].sort(
+    (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
+  );
+
+  return {
+    ...client,
+    activityTimeline,
+  };
 }
 
 export async function updateClient(clientId, data, auth, req) {
@@ -196,86 +257,132 @@ export async function updateClient(clientId, data, auth, req) {
 }
 
 export async function assignClient(clientId, employeeId, notes, auth, req) {
-  const employee = await prisma.firmMembership.findUnique({
-    where: {
-      firmId_userId: {
-        firmId: auth.firmId,
-        userId: employeeId,
-      },
-    },
-    select: {
-      user: {
-        select: {
-          id: true,
-          fullName: true,
-          email: true,
-          isActive: true,
-        },
-      },
-    },
-  });
-
-  if (!employee || !employee.user.isActive) {
-    throw appError("Employee does not exist or is inactive in your firm.", 404);
+  if (!["OWNER", "ADMIN"].includes(auth.role)) {
+    throw appError(
+      "Only firm owners and administrators can assign clients.",
+      403,
+    );
   }
 
-  const client = await prisma.client.findFirst({
-    where: {
-      id: clientId,
-      firmId: auth.firmId,
-    },
-    select: {
-      id: true,
-      name: true,
-      assignedToUserId: true,
-    },
-  });
-
-  if (!client) {
-    throw appError("Client not found.", 404);
-  }
-
-  if (client.assignedToUserId === employeeId) {
-    throw appError("This employee is already assigned to the client.", 409);
+  if (!employeeId) {
+    throw appError("An employee must be selected.", 400);
   }
 
   return prisma.$transaction(async (tx) => {
+    // Confirm that the selected user belongs to this exact firm
+    // and that their account is active.
+    const membership = await tx.firmMembership.findUnique({
+      where: {
+        firmId_userId: {
+          firmId: auth.firmId,
+          userId: employeeId,
+        },
+      },
+      select: {
+        firmId: true,
+        userId: true,
+        role: true,
+        user: {
+          select: {
+            id: true,
+            fullName: true,
+            email: true,
+            isActive: true,
+          },
+        },
+      },
+    });
+
+    if (!membership || !membership.user.isActive) {
+      throw appError(
+        "Employee does not have an active account in your firm.",
+        404,
+      );
+    }
+
+    // Confirm that the client belongs to the administrator's firm.
+    const client = await tx.client.findFirst({
+      where: {
+        id: clientId,
+        firmId: auth.firmId,
+      },
+      select: {
+        id: true,
+        name: true,
+        assignedToUserId: true,
+      },
+    });
+
+    if (!client) {
+      throw appError("Client not found.", 404);
+    }
+
+    if (client.assignedToUserId === employeeId) {
+      throw appError("This employee is already assigned to the client.", 409);
+    }
+
     const now = new Date();
 
+    // Close the previous active assignment.
     await tx.clientAssignment.updateMany({
       where: {
         firmId: auth.firmId,
         clientId,
         endedAt: null,
       },
-      data: { endedAt: now },
+      data: {
+        endedAt: now,
+      },
     });
 
+    // Update the client's current employee.
     await tx.client.update({
-      where: { id: clientId },
-      data: { assignedToUserId: employeeId },
+      where: {
+        id: clientId,
+      },
+      data: {
+        assignedToUserId: employeeId,
+      },
     });
 
+    // Create the new assignment record.
     const assignment = await tx.clientAssignment.create({
       data: {
         firmId: auth.firmId,
         clientId,
         assignedToUserId: employeeId,
         assignedByUserId: auth.userId,
-        notes: notes || null,
+        notes: notes?.trim() || null,
+      },
+      include: {
+        assignedTo: {
+          select: {
+            id: true,
+            fullName: true,
+            email: true,
+          },
+        },
+        assignedBy: {
+          select: {
+            id: true,
+            fullName: true,
+          },
+        },
       },
     });
 
+    // Add the assignment to the client's work history.
     await tx.clientWorkHistory.create({
       data: {
         firmId: auth.firmId,
         clientId,
         performedByUserId: auth.userId,
         action: "CLIENT_ASSIGNED",
-        description: `Client assigned to ${employee.user.fullName}.`,
+        description: `Client assigned to ${membership.user.fullName}.`,
       },
     });
 
+    // Record the assignment in the audit log.
     await tx.auditLog.create({
       data: {
         firmId: auth.firmId,
@@ -285,7 +392,10 @@ export async function assignClient(clientId, employeeId, notes, auth, req) {
         entityId: clientId,
         metadata: {
           employeeId,
-          employeeName: employee.user.fullName,
+          employeeName: membership.user.fullName,
+          previousEmployeeId: client.assignedToUserId,
+          newEmployeeId: employeeId,
+          notes: notes?.trim() || null,
         },
         ipAddress: ipAddress(req),
       },
@@ -293,7 +403,7 @@ export async function assignClient(clientId, employeeId, notes, auth, req) {
 
     return {
       assignment,
-      employee: employee.user,
+      employee: membership.user,
     };
   });
 }
@@ -356,10 +466,76 @@ export async function recordClientWork(clientId, data, auth, req) {
           clientName: client.name,
           workType: data.action,
         },
-        ipAddress: req.ip || null,
+        ipAddress: ipAddress(req),
       },
     });
 
     return history;
+  });
+}
+
+export async function updateClientStatus(clientId, data, auth, req) {
+  return prisma.$transaction(async (tx) => {
+    const existing = await tx.client.findFirst({
+      where: {
+        id: clientId,
+        firmId: auth.firmId,
+      },
+      select: {
+        id: true,
+        name: true,
+        status: true,
+      },
+    });
+
+    if (!existing) {
+      throw appError("Client not found.", 404);
+    }
+
+    if (existing.status === data.status) {
+      throw appError(`Client is already ${data.status.toLowerCase()}.`, 409);
+    }
+
+    const action =
+      data.status === "INACTIVE" ? "CLIENT_DEACTIVATED" : "CLIENT_REACTIVATED";
+
+    const description =
+      data.reason?.trim() ||
+      (data.status === "INACTIVE"
+        ? "Client deactivated by firm administrator."
+        : "Client reactivated by firm administrator.");
+
+    const client = await tx.client.update({
+      where: { id: clientId },
+      data: { status: data.status },
+    });
+
+    await tx.clientWorkHistory.create({
+      data: {
+        firmId: auth.firmId,
+        clientId,
+        performedByUserId: auth.userId,
+        action,
+        description,
+      },
+    });
+
+    await tx.auditLog.create({
+      data: {
+        firmId: auth.firmId,
+        actorUserId: auth.userId,
+        action,
+        entityType: "Client",
+        entityId: clientId,
+        metadata: {
+          previousStatus: existing.status,
+          newStatus: data.status,
+          reason: data.reason || null,
+        },
+        ipAddress: ipAddress(req),
+      },
+    });
+
+    return client;
   });
 }

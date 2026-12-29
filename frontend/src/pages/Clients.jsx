@@ -3,7 +3,7 @@ import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { api } from "../services/api";
 import { useAuth } from "../context/AuthContext";
-
+import "./Clients.css";
 const emptyForm = {
   clientCode: "",
   name: "",
@@ -24,7 +24,7 @@ export default function Clients() {
 
   const [form, setForm] = useState(emptyForm);
   const [showForm, setShowForm] = useState(false);
-
+  const [editingClientId, setEditingClientId] = useState(null);
   const [search, setSearch] = useState("");
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -71,21 +71,31 @@ export default function Clients() {
 
   async function handleCreateClient(event) {
     event.preventDefault();
-
+  
+    setSaving(true);
+    setError("");
+    setSuccess("");
+  
     try {
-      setSaving(true);
-      setError("");
-      setSuccess("");
-
-      await api.createClient(form);
-
+      if (editingClientId) {
+        const { clientCode, ...editableClient } = form;
+  
+        await api.updateClient(editingClientId, editableClient);
+  
+        setSuccess("Client details updated successfully.");
+        setEditingClientId(null);
+      } else {
+        await api.createClient(form);
+  
+        setSuccess("Client registered successfully.");
+      }
+  
       setForm(emptyForm);
       setShowForm(false);
-      setSuccess("Client created successfully.");
-
+  
       await loadClients();
     } catch (err) {
-      setError(err.message || "Unable to create client.");
+      setError(err.message || "Unable to save client details.");
     } finally {
       setSaving(false);
     }
@@ -159,6 +169,74 @@ export default function Clients() {
       setRecordingWork(false);
     }
   }
+  function handleEditClient(client) {
+    if (!client) return;
+  
+    setEditingClientId(client.id);
+  
+    setForm({
+      clientCode: client.clientCode || "",
+      name: client.name || "",
+      email: client.email || "",
+      phone: client.phone || "",
+      gstin: client.gstin || "",
+      address: client.address || "",
+    });
+  
+    setShowForm(true);
+    setSelectedClient(null);
+    setError("");
+    setSuccess("");
+  }
+  async function handleChangeClientStatus(client) {
+    if (!client) return;
+  
+    const isDeactivating = client.status === "ACTIVE";
+  
+    const confirmed = window.confirm(
+      isDeactivating
+        ? `Are you sure you want to deactivate ${client.name}?`
+        : `Are you sure you want to reactivate ${client.name}?`
+    );
+  
+    if (!confirmed) return;
+  
+    try {
+      setSaving(true);
+      setError("");
+      setSuccess("");
+  
+      const newStatus = isDeactivating ? "INACTIVE" : "ACTIVE";
+  
+      await api.updateClientStatus(
+        client.id,
+        newStatus,
+        isDeactivating
+          ? "Client deactivated by firm administrator."
+          : "Client reactivated by firm administrator."
+      );
+  
+      setSuccess(
+        isDeactivating
+          ? "Client deactivated successfully."
+          : "Client reactivated successfully."
+      );
+  
+      await loadClients();
+      await handleViewClient(client.id);
+    } catch (err) {
+      setError(err.message || "Unable to update client status.");
+    } finally {
+      setSaving(false);
+    }
+  }
+  function handleCancelForm() {
+    setForm(emptyForm);
+    setEditingClientId(null);
+    setShowForm(false);
+    setError("");
+    setSuccess("");
+  }
 
   const filteredClients = clients.filter((client) => {
     const term = search.toLowerCase();
@@ -206,7 +284,7 @@ export default function Clients() {
 
       {showForm && canManage && (
         <section className="client-panel">
-          <h2>Register a new client</h2>
+          <h2>{editingClientId ? "Edit client details" : "Register a new client"}</h2>
 
           <form
             className="client-form"
@@ -225,6 +303,7 @@ export default function Clients() {
                   minLength={2}
                   maxLength={30}
                   required
+                  readOnly={Boolean(editingClientId)}
                 />
               </div>
 
@@ -299,13 +378,23 @@ export default function Clients() {
               </div>
             </div>
 
-            <button
-              className="primary-button form-submit"
-              type="submit"
-              disabled={saving}
-            >
-              {saving ? "Creating..." : "Create client"}
-            </button>
+            <div className="form-actions">
+  <button type="submit" disabled={saving}>
+    {saving
+      ? "Saving..."
+      : editingClientId
+        ? "Save changes"
+        : "Create client"}
+  </button>
+
+  <button
+    type="button"
+    onClick={handleCancelForm}
+    disabled={saving}
+  >
+    Cancel
+  </button>
+</div>
           </form>
         </section>
       )}
@@ -386,6 +475,35 @@ export default function Clients() {
             <div>
               <p className="eyebrow">CLIENT PROFILE</p>
               <h2>{selectedClient.name}</h2>
+              {canManage && (
+  <button
+    type="button"
+    className="primary-button"
+    onClick={() => handleEditClient(selectedClient)}
+  >
+    Edit Client
+  </button>
+  
+)}
+{canManage && (
+  <button
+    type="button"
+    className={
+      selectedClient.status === "ACTIVE"
+        ? "danger-button"
+        : "success-button"
+    }
+    onClick={() => handleChangeClientStatus(selectedClient)}
+    disabled={saving}
+  >
+    {saving
+      ? "Please wait..."
+      : selectedClient.status === "ACTIVE"
+        ? "Deactivate Client"
+        : "Reactivate Client"}
+  </button>
+)}
+
               <p className="muted">
                 {selectedClient.clientCode}
               </p>
@@ -484,6 +602,60 @@ export default function Clients() {
               </form>
             </div>
           )}
+          
+          {/* <div className="history-section">
+            <h3>Employee assignment history</h3>
+            <p className="muted">
+              View current and previous employee assignments for this client.
+            </p>
+
+            {selectedClient.assignments?.length ? (
+              selectedClient.assignments.map((assignment) => (
+                <div className="history-entry" key={assignment.id}>
+                  <strong>
+                    {assignment.assignedTo?.fullName || "Unknown employee"}
+                  </strong>
+
+                  <p>
+                    {assignment.endedAt
+                      ? "Previous assignment"
+                      : "Current assignment"}
+                  </p>
+
+                  <small>
+                    Assigned:{" "}
+                    {new Date(assignment.assignedAt).toLocaleString()}
+                  </small>
+
+                  <br />
+
+                  <small>
+                    {assignment.endedAt
+                      ? `Ended: ${new Date(assignment.endedAt).toLocaleString()}`
+                      : "Currently assigned"}
+                  </small>
+
+                  <br />
+
+                  <small>
+                    Assigned by:{" "}
+                    {assignment.assignedBy?.fullName || "System"}
+                  </small>
+
+                  {assignment.notes && (
+                    <p>
+                      <strong>Notes:</strong> {assignment.notes}
+                    </p>
+                  )}
+                </div>
+              ))
+            ) : (
+              <p className="muted">
+                No employee assignment history available.
+              </p>
+            )}
+          </div> */}
+
 
 <div className="assignment-section">
   <h3>Record completed work</h3>
@@ -537,24 +709,86 @@ export default function Clients() {
 </div>
 
 
-          <div className="history-section">
-            <h3>Client work history</h3>
 
-            {selectedClient.workHistory?.length ? (
-              selectedClient.workHistory.map((entry) => (
-                <div className="history-entry" key={entry.id}>
-                  <strong>{entry.action}</strong>
-                  <p>{entry.description || "No additional description."}</p>
-                  <small>
-                    {entry.performedBy?.fullName || "System"} ·{" "}
-                    {new Date(entry.createdAt).toLocaleString()}
-                  </small>
-                </div>
-              ))
-            ) : (
-              <p className="muted">No work history available.</p>
-            )}
+<div className="activity-timeline-section">
+  <div className="activity-timeline-header">
+    <div>
+      <h3>Client Activity Timeline</h3>
+      <p className="muted">
+        Complete chronological history of activities performed for this client.
+      </p>
+    </div>
+
+    <span className="activity-count">
+      {selectedClient.activityTimeline?.length || 0} activities
+    </span>
+  </div>
+
+  {selectedClient.activityTimeline?.length ? (
+    <div className="activity-timeline">
+      {selectedClient.activityTimeline.map((activity) => {
+        const actionLabels = {
+          CLIENT_CREATED: "Client created",
+          CLIENT_UPDATED: "Client profile updated",
+          CLIENT_ASSIGNED: "Employee assigned",
+          CLIENT_DEACTIVATED: "Client deactivated",
+          CLIENT_REACTIVATED: "Client reactivated",
+          CLIENT_WORK_RECORDED: "Work recorded",
+          DOCUMENT_REVIEW: "Document review",
+          BANK_RECONCILIATION: "Bank reconciliation",
+          INVOICE_VERIFICATION: "Invoice verification",
+          GST_REVIEW: "GST review",
+          LEDGER_VERIFICATION: "Ledger verification",
+          OTHER: "Other work",
+        };
+
+        const title =
+          actionLabels[activity.action] ||
+          activity.action.replaceAll("_", " ");
+
+        return (
+          <div className="activity-timeline-item" key={activity.id}>
+            <div className="activity-timeline-marker">
+              {activity.source === "AUDIT_LOG" ? "●" : "✓"}
+            </div>
+
+            <div className="activity-timeline-content">
+              <div className="activity-timeline-title-row">
+                <strong>{title}</strong>
+
+                <span className="activity-source">
+                  {activity.source === "AUDIT_LOG"
+                    ? "System activity"
+                    : "Work history"}
+                </span>
+              </div>
+
+              <p>
+                {activity.description || "No additional description."}
+              </p>
+
+              <div className="activity-timeline-meta">
+                <span>
+                  <strong>Performed by:</strong>{" "}
+                  {activity.actor?.fullName || "System"}
+                </span>
+
+                <span>
+                  {new Date(activity.createdAt).toLocaleString()}
+                </span>
+              </div>
+            </div>
           </div>
+        );
+      })}
+    </div>
+  ) : (
+    <p className="muted activity-empty">
+      No activities recorded for this client yet.
+    </p>
+  )}
+</div>
+
         </section>
       )}
     </div>

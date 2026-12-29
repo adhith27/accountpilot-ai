@@ -89,6 +89,11 @@ export const api = {
       method: "PATCH",
       body: client,
     }),
+  updateClientStatus: (id, status, reason = "") =>
+    apiRequest(`/api/clients/${id}/status`, {
+      method: "PATCH",
+      body: { status, reason },
+    }),
 
   assignClient: (id, assignment) =>
     apiRequest(`/api/clients/${id}/assign`, {
@@ -143,10 +148,59 @@ export const api = {
       method: "PATCH",
       body: { finalDocumentType },
     }),
+  deleteDocument: (documentId, reason) =>
+    apiRequest(`/api/documents/${encodeURIComponent(documentId)}`, {
+      method: "DELETE",
+      body: { reason },
+    }),
 
   uploadDocument: (formData) =>
     apiRequest("/api/documents", {
       method: "POST",
       body: formData,
+    }),
+
+  // Financial Import
+  uploadFinancialImport: (formData) =>
+    apiRequest("/api/financial-imports", {
+      method: "POST",
+      body: formData,
+    }),
+
+  getFinancialImports: (filters = {}) => {
+    const params = new URLSearchParams();
+
+    if (filters.page) params.set("page", filters.page);
+    if (filters.limit) params.set("limit", filters.limit);
+    if (filters.clientId) params.set("clientId", filters.clientId);
+    if (filters.status) params.set("status", filters.status);
+    if (filters.sourceType) params.set("sourceType", filters.sourceType);
+
+    const query = params.toString();
+
+    return apiRequest(`/api/financial-imports${query ? `?${query}` : ""}`);
+  },
+
+  getFinancialImportDetails: (batchId) =>
+    apiRequest(`/api/financial-imports/${encodeURIComponent(batchId)}`),
+
+  processFinancialImport: (batchId) =>
+    apiRequest(
+      `/api/financial-imports/${encodeURIComponent(batchId)}/process`,
+      {
+        method: "POST",
+      },
+    ),
+  // Cancel an unprocessed financial import
+  cancelFinancialImport: (batchId) =>
+    apiRequest(`/api/financial-imports/${encodeURIComponent(batchId)}/cancel`, {
+      method: "POST",
+    }),
+
+  // Void an imported financial batch
+  voidFinancialImport: (batchId, reason) =>
+    apiRequest(`/api/financial-imports/${encodeURIComponent(batchId)}/void`, {
+      method: "POST",
+      body: { reason },
     }),
 };

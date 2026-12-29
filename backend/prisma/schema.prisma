@@ -7,7 +7,7 @@ datasource db {
 }
 
 // ==========================================
-// ENUMS
+// 1. ENUMS
 // ==========================================
 
 enum FirmRole {
@@ -44,6 +44,40 @@ enum FinancialRecordType {
   INVOICE_ENTRY
 }
 
+enum TransactionDirection {
+  DEBIT
+  CREDIT
+}
+
+enum LedgerAccountType {
+  BANK
+  CASH
+  ACCOUNTS_RECEIVABLE
+  ACCOUNTS_PAYABLE
+  EXPENSE
+  INCOME
+  ASSET
+  LIABILITY
+  EQUITY
+  OTHER
+}
+
+enum FinancialImportSource {
+  BANK_STATEMENT
+  LEDGER
+}
+
+enum FinancialImportStatus {
+  UPLOADED
+  VALIDATING
+  READY
+  IMPORTED
+  PARTIALLY_IMPORTED
+  FAILED
+  CANCELLED
+  VOIDED
+}
+
 enum ReconciliationStatus {
   PENDING
   IN_PROGRESS
@@ -57,8 +91,33 @@ enum MatchStatus {
   REVIEW_REQUIRED
 }
 
+enum MatchMethod {
+  EXACT_REFERENCE
+  EXACT_AMOUNT_DATE
+  AMOUNT_DATE_WINDOW
+  FUZZY_DESCRIPTION
+  MANUAL
+}
+
+enum ReconciliationExceptionType {
+  MISSING_IN_LEDGER
+  MISSING_IN_BANK
+  AMOUNT_MISMATCH
+  DATE_MISMATCH
+  DUPLICATE_TRANSACTION
+  REFERENCE_MISMATCH
+  OTHER
+}
+
+enum ReconciliationExceptionStatus {
+  OPEN
+  IN_REVIEW
+  RESOLVED
+  DISMISSED
+}
+
 // ==========================================
-// 1. FIRM MANAGEMENT
+// 2. FIRM MANAGEMENT
 // ==========================================
 
 model Firm {
@@ -68,20 +127,22 @@ model Firm {
   createdAt DateTime @default(now()) @db.Timestamptz(6)
   updatedAt DateTime @updatedAt @db.Timestamptz(6)
 
-  memberships        FirmMembership[]
-  clients            Client[]
-  clientAssignments  ClientAssignment[]
-  documents          Document[]
-  financialRecords   FinancialRecord[]
-  reconciliationRuns ReconciliationRun[]
-  auditLogs          AuditLog[]
-  workHistory        ClientWorkHistory[]
+  memberships              FirmMembership[]
+  clients                  Client[]
+  clientAssignments        ClientAssignment[]
+  documents                Document[]
+  financialRecords         FinancialRecord[]
+  financialImportBatches   FinancialImportBatch[]
+  reconciliationRuns       ReconciliationRun[]
+  reconciliationExceptions ReconciliationException[]
+  auditLogs                AuditLog[]
+  workHistory              ClientWorkHistory[]
 
   @@index([name])
 }
 
 // ==========================================
-// 2. USER AUTHENTICATION & ACCESS
+// 3. USER AUTHENTICATION & ACCESS
 // ==========================================
 
 model User {
@@ -98,8 +159,20 @@ model User {
   assignmentsReceived ClientAssignment[]  @relation("AssignmentRecipient")
   assignmentsMade     ClientAssignment[]  @relation("AssignmentActor")
   uploadedDocuments   Document[]          @relation("DocumentUploader")
+  deletedDocuments    Document[]          @relation("DocumentDeleter")
   auditLogs           AuditLog[]
   workHistory         ClientWorkHistory[]
+
+  uploadedFinancialImports FinancialImportBatch[] @relation("FinancialImportUploader")
+  voidedFinancialRecords   FinancialRecord[]      @relation("FinancialRecordVoider")
+
+  startedReconciliationRuns ReconciliationRun[] @relation("ReconciliationStarter")
+
+  reviewedMatches ReconciliationMatch[] @relation("MatchReviewer")
+
+  assignedReconciliationExceptions ReconciliationException[] @relation("ExceptionAssignee")
+
+  resolvedReconciliationExceptions ReconciliationException[] @relation("ExceptionResolver")
 
   @@index([email])
 }
@@ -119,7 +192,7 @@ model FirmMembership {
 }
 
 // ==========================================
-// 3. CLIENT MANAGEMENT
+// 4. CLIENT MANAGEMENT
 // ==========================================
 
 model Client {
@@ -139,11 +212,13 @@ model Client {
   firm       Firm  @relation(fields: [firmId], references: [id], onDelete: Cascade)
   assignedTo User? @relation("CurrentClientAssignee", fields: [assignedToUserId], references: [id], onDelete: SetNull)
 
-  assignments        ClientAssignment[]
-  documents          Document[]
-  financialRecords   FinancialRecord[]
-  reconciliationRuns ReconciliationRun[]
-  workHistory        ClientWorkHistory[]
+  assignments              ClientAssignment[]
+  documents                Document[]
+  financialRecords         FinancialRecord[]
+  financialImportBatches   FinancialImportBatch[]
+  reconciliationRuns       ReconciliationRun[]
+  reconciliationExceptions ReconciliationException[]
+  workHistory              ClientWorkHistory[]
 
   @@unique([firmId, clientCode])
   @@index([firmId, status])
@@ -171,7 +246,7 @@ model ClientAssignment {
 }
 
 // ==========================================
-// 4. DOCUMENT MANAGEMENT
+// 5. DOCUMENT MANAGEMENT
 // ==========================================
 
 model Document {
@@ -190,99 +265,249 @@ model Document {
   uploadedAt       DateTime       @default(now()) @db.Timestamptz(6)
   updatedAt        DateTime       @updatedAt @db.Timestamptz(6)
 
+  // Soft deletion and audit metadata
+  isDeleted       Boolean   @default(false)
+  deletedAt       DateTime? @db.Timestamptz(6)
+  deletedByUserId String?   @db.Uuid
+  deletionReason  String?
+
   firm             Firm              @relation(fields: [firmId], references: [id], onDelete: Cascade)
   client           Client            @relation(fields: [clientId], references: [id], onDelete: Cascade)
   uploadedBy       User?             @relation("DocumentUploader", fields: [uploadedByUserId], references: [id], onDelete: SetNull)
+  deletedBy        User?             @relation("DocumentDeleter", fields: [deletedByUserId], references: [id], onDelete: SetNull)
   financialRecords FinancialRecord[]
 
   @@unique([firmId, storageKey])
   @@index([firmId, clientId])
   @@index([firmId, status])
+  @@index([firmId, clientId, isDeleted])
 }
 
 // ==========================================
-// 5. FINANCIAL DATA
+// 6. FINANCIAL DATA IMPORT
+// ==========================================
+
+model FinancialImportBatch {
+  id               String  @id @default(uuid()) @db.Uuid
+  firmId           String  @db.Uuid
+  clientId         String  @db.Uuid
+  uploadedByUserId String? @db.Uuid
+
+  fileName   String
+  storageKey String
+  checksum   String
+  fileSize   BigInt
+
+  sourceType FinancialImportSource
+  status     FinancialImportStatus @default(UPLOADED)
+
+  totalRows    Int @default(0)
+  importedRows Int @default(0)
+  rejectedRows Int @default(0)
+
+  errorSummary Json?
+
+  createdAt   DateTime  @default(now()) @db.Timestamptz(6)
+  completedAt DateTime? @db.Timestamptz(6)
+
+  firm       Firm   @relation(fields: [firmId], references: [id], onDelete: Cascade)
+  client     Client @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  uploadedBy User?  @relation("FinancialImportUploader", fields: [uploadedByUserId], references: [id], onDelete: SetNull)
+
+  financialRecords FinancialRecord[]
+
+  @@unique([firmId, checksum])
+  @@index([firmId, clientId, createdAt])
+  @@index([firmId, status])
+  @@index([uploadedByUserId])
+}
+
+// ==========================================
+// 7. FINANCIAL RECORDS
 // ==========================================
 
 model FinancialRecord {
-  id                String              @id @default(uuid()) @db.Uuid
-  firmId            String              @db.Uuid
-  clientId          String              @db.Uuid
-  sourceDocumentId  String?             @db.Uuid
-  recordType        FinancialRecordType
+  id               String  @id @default(uuid()) @db.Uuid
+  firmId           String  @db.Uuid
+  clientId         String  @db.Uuid
+  sourceDocumentId String? @db.Uuid
+  importBatchId    String? @db.Uuid
+
+  recordType FinancialRecordType
+  direction  TransactionDirection?
+
+  // Accounting ledger classification
+  ledgerAccountName String?
+  ledgerAccountCode String?
+  ledgerAccountType LedgerAccountType?
+
   externalReference String?
-  transactionDate   DateTime            @db.Date
+  transactionDate   DateTime @db.Date
   description       String
-  amount            Decimal             @db.Decimal(18, 2)
-  currency          String              @default("INR")
-  createdAt         DateTime            @default(now()) @db.Timestamptz(6)
+  amount            Decimal  @db.Decimal(18, 2)
+  currency          String   @default("INR")
 
-  firm           Firm      @relation(fields: [firmId], references: [id], onDelete: Cascade)
-  client         Client    @relation(fields: [clientId], references: [id], onDelete: Cascade)
-  sourceDocument Document? @relation(fields: [sourceDocumentId], references: [id], onDelete: SetNull)
+  importRowNumber Int?
+  rawData         Json?
 
-  bankMatches   ReconciliationMatch[] @relation("BankRecordMatches")
-  ledgerMatches ReconciliationMatch[] @relation("LedgerRecordMatches")
+  createdAt      DateTime  @default(now()) @db.Timestamptz(6)
+  // Financial record voiding and audit information.
+  isVoided       Boolean   @default(false)
+  voidedAt       DateTime? @db.Timestamptz(6)
+  voidedByUserId String?   @db.Uuid
+  voidReason     String?
+
+  voidedBy User? @relation("FinancialRecordVoider", fields: [voidedByUserId], references: [id], onDelete: SetNull)
+
+  firm           Firm                  @relation(fields: [firmId], references: [id], onDelete: Cascade)
+  client         Client                @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  sourceDocument Document?             @relation(fields: [sourceDocumentId], references: [id], onDelete: SetNull)
+  importBatch    FinancialImportBatch? @relation(fields: [importBatchId], references: [id], onDelete: SetNull)
+
+  bankMatches   ReconciliationMatch[] @relation("BankRecord")
+  ledgerMatches ReconciliationMatch[] @relation("LedgerRecord")
+
+  bankExceptions   ReconciliationException[] @relation("ExceptionBankRecord")
+  ledgerExceptions ReconciliationException[] @relation("ExceptionLedgerRecord")
 
   @@index([firmId, clientId, transactionDate])
-  @@index([firmId, recordType])
+  @@index([firmId, clientId, isVoided, transactionDate])
   @@index([sourceDocumentId])
+  @@index([importBatchId])
+  @@index([externalReference])
 }
 
 // ==========================================
-// 6. RECONCILIATION ENGINE
+// 8. RECONCILIATION RUNS
 // ==========================================
 
 model ReconciliationRun {
-  id          String               @id @default(uuid()) @db.Uuid
-  firmId      String               @db.Uuid
-  clientId    String               @db.Uuid
-  status      ReconciliationStatus @default(PENDING)
-  startedAt   DateTime?            @db.Timestamptz(6)
-  completedAt DateTime?            @db.Timestamptz(6)
-  createdAt   DateTime             @default(now()) @db.Timestamptz(6)
+  id       String @id @default(uuid()) @db.Uuid
+  firmId   String @db.Uuid
+  clientId String @db.Uuid
 
-  firm    Firm                  @relation(fields: [firmId], references: [id], onDelete: Cascade)
-  client  Client                @relation(fields: [clientId], references: [id], onDelete: Cascade)
-  matches ReconciliationMatch[]
+  startedByUserId String? @db.Uuid
 
-  @@index([firmId, clientId])
+  status ReconciliationStatus @default(PENDING)
+
+  statementPeriodStart DateTime? @db.Date
+  statementPeriodEnd   DateTime? @db.Date
+
+  startedAt   DateTime? @db.Timestamptz(6)
+  completedAt DateTime? @db.Timestamptz(6)
+  createdAt   DateTime  @default(now()) @db.Timestamptz(6)
+
+  firm      Firm   @relation(fields: [firmId], references: [id], onDelete: Cascade)
+  client    Client @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  startedBy User?  @relation("ReconciliationStarter", fields: [startedByUserId], references: [id], onDelete: SetNull)
+
+  matches    ReconciliationMatch[]
+  exceptions ReconciliationException[]
+
+  @@index([firmId, clientId, createdAt])
   @@index([firmId, status])
+  @@index([startedByUserId])
 }
 
+// ==========================================
+// 9. RECONCILIATION MATCHES
+// ==========================================
+
 model ReconciliationMatch {
-  id             String      @id @default(uuid()) @db.Uuid
-  runId          String      @db.Uuid
-  bankRecordId   String      @db.Uuid
-  ledgerRecordId String?     @db.Uuid
-  status         MatchStatus @default(UNMATCHED)
-  confidence     Decimal?    @db.Decimal(5, 2)
-  explanation    String?
-  createdAt      DateTime    @default(now()) @db.Timestamptz(6)
+  id    String @id @default(uuid()) @db.Uuid
+  runId String @db.Uuid
+
+  bankRecordId   String  @db.Uuid
+  ledgerRecordId String? @db.Uuid
+
+  status      MatchStatus @default(REVIEW_REQUIRED)
+  matchMethod MatchMethod @default(EXACT_AMOUNT_DATE)
+
+  confidence  Decimal? @db.Decimal(5, 2)
+  explanation String?
+
+  reviewedByUserId String?   @db.Uuid
+  reviewedAt       DateTime? @db.Timestamptz(6)
+  resolutionNote   String?
+
+  createdAt DateTime @default(now()) @db.Timestamptz(6)
 
   run          ReconciliationRun @relation(fields: [runId], references: [id], onDelete: Cascade)
-  bankRecord   FinancialRecord   @relation("BankRecordMatches", fields: [bankRecordId], references: [id], onDelete: Restrict)
-  ledgerRecord FinancialRecord?  @relation("LedgerRecordMatches", fields: [ledgerRecordId], references: [id], onDelete: Restrict)
+  bankRecord   FinancialRecord   @relation("BankRecord", fields: [bankRecordId], references: [id], onDelete: Restrict)
+  ledgerRecord FinancialRecord?  @relation("LedgerRecord", fields: [ledgerRecordId], references: [id], onDelete: Restrict)
+
+  reviewedBy User? @relation("MatchReviewer", fields: [reviewedByUserId], references: [id], onDelete: SetNull)
 
   @@unique([runId, bankRecordId])
   @@unique([runId, ledgerRecordId])
   @@index([runId, status])
+  @@index([reviewedByUserId])
 }
 
 // ==========================================
-// 7. SECURITY & AUDIT LOGGING
+// 10. RECONCILIATION EXCEPTIONS
+// ==========================================
+
+model ReconciliationException {
+  id       String  @id @default(uuid()) @db.Uuid
+  firmId   String  @db.Uuid
+  clientId String  @db.Uuid
+  runId    String? @db.Uuid
+
+  bankRecordId   String? @db.Uuid
+  ledgerRecordId String? @db.Uuid
+
+  exceptionType ReconciliationExceptionType
+  status        ReconciliationExceptionStatus @default(OPEN)
+
+  title       String
+  description String?
+
+  assignedToUserId String? @db.Uuid
+  resolvedByUserId String? @db.Uuid
+
+  resolutionNote String?
+
+  createdAt  DateTime  @default(now()) @db.Timestamptz(6)
+  updatedAt  DateTime  @updatedAt @db.Timestamptz(6)
+  resolvedAt DateTime? @db.Timestamptz(6)
+
+  firm   Firm   @relation(fields: [firmId], references: [id], onDelete: Cascade)
+  client Client @relation(fields: [clientId], references: [id], onDelete: Cascade)
+
+  run ReconciliationRun? @relation(fields: [runId], references: [id], onDelete: SetNull)
+
+  bankRecord FinancialRecord? @relation("ExceptionBankRecord", fields: [bankRecordId], references: [id], onDelete: Restrict)
+
+  ledgerRecord FinancialRecord? @relation("ExceptionLedgerRecord", fields: [ledgerRecordId], references: [id], onDelete: Restrict)
+
+  assignedTo User? @relation("ExceptionAssignee", fields: [assignedToUserId], references: [id], onDelete: SetNull)
+
+  resolvedBy User? @relation("ExceptionResolver", fields: [resolvedByUserId], references: [id], onDelete: SetNull)
+
+  @@index([firmId, clientId, status])
+  @@index([firmId, exceptionType])
+  @@index([runId])
+  @@index([assignedToUserId])
+}
+
+// ==========================================
+// 11. AUDIT LOGS
 // ==========================================
 
 model AuditLog {
-  id          String   @id @default(uuid()) @db.Uuid
-  firmId      String   @db.Uuid
-  actorUserId String?  @db.Uuid
-  action      String
-  entityType  String
-  entityId    String?
-  metadata    Json?
-  ipAddress   String?
-  createdAt   DateTime @default(now()) @db.Timestamptz(6)
+  id          String  @id @default(uuid()) @db.Uuid
+  firmId      String  @db.Uuid
+  actorUserId String? @db.Uuid
+
+  action     String
+  entityType String
+  entityId   String?
+
+  metadata  Json?
+  ipAddress String?
+
+  createdAt DateTime @default(now()) @db.Timestamptz(6)
 
   firm  Firm  @relation(fields: [firmId], references: [id], onDelete: Cascade)
   actor User? @relation(fields: [actorUserId], references: [id], onDelete: SetNull)
@@ -293,17 +518,19 @@ model AuditLog {
 }
 
 // ==========================================
-// 8. CLIENT WORK HISTORY
+// 12. CLIENT WORK HISTORY
 // ==========================================
 
 model ClientWorkHistory {
-  id                String   @id @default(uuid()) @db.Uuid
-  firmId            String   @db.Uuid
-  clientId          String   @db.Uuid
-  performedByUserId String?  @db.Uuid
-  action            String
-  description       String?
-  createdAt         DateTime @default(now()) @db.Timestamptz(6)
+  id                String  @id @default(uuid()) @db.Uuid
+  firmId            String  @db.Uuid
+  clientId          String  @db.Uuid
+  performedByUserId String? @db.Uuid
+
+  action      String
+  description String?
+
+  createdAt DateTime @default(now()) @db.Timestamptz(6)
 
   firm        Firm   @relation(fields: [firmId], references: [id], onDelete: Cascade)
   client      Client @relation(fields: [clientId], references: [id], onDelete: Cascade)

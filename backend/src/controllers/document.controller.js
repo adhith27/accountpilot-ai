@@ -4,6 +4,7 @@ import {
   getDocumentForDownload,
   processDocumentWithOcr,
   reviewDocumentClassification,
+  deleteDocument,
 } from "../services/document.service.js";
 
 function handleError(res, error) {
@@ -124,6 +125,26 @@ export async function reviewDocument(req, res) {
       success: true,
       message: "Document classification reviewed successfully.",
       data: document,
+    });
+  } catch (error) {
+    return handleError(res, error);
+  }
+}
+export async function removeDocument(req, res) {
+  try {
+    const { reason } = req.body || {};
+
+    const result = await deleteDocument(
+      req.params.documentId,
+      reason,
+      req.auth,
+      req,
+    );
+
+    return res.status(200).json({
+      success: true,
+      message: result.message,
+      data: result,
     });
   } catch (error) {
     return handleError(res, error);

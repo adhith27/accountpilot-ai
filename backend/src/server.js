@@ -9,6 +9,10 @@ import authRoutes from "./routes/auth.routes.js";
 import employeeRoutes from "./routes/employee.routes.js";
 import clientRoutes from "./routes/client.routes.js";
 import documentRoutes from "./routes/document.routes.js";
+import financialImportRoutes from "./routes/financial-import.routes.js";
+import financialImportProcessingRoutes from "./routes/financial-import-processing.routes.js";
+import financialImportHistoryRoutes from "./routes/financial-import-history.routes.js";
+import financialImportLifecycleRoutes from "./routes/financial-import-lifecycle.routes.js";
 const app = express();
 
 // Security middleware
@@ -30,6 +34,11 @@ app.use("/api/auth", authRoutes);
 app.use("/api/employees", employeeRoutes);
 app.use("/api/clients", clientRoutes);
 app.use("/api/documents", documentRoutes);
+app.use("/api/financial-imports", financialImportRoutes);
+app.use("/api/financial-imports", financialImportProcessingRoutes);
+app.use("/api/financial-imports", financialImportHistoryRoutes);
+app.use("/api/financial-imports", financialImportLifecycleRoutes);
+
 // Basic health check
 app.get("/api/health", (req, res) => {
   res.json({

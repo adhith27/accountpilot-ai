@@ -10,6 +10,7 @@ import {
   editClient,
   assignClientToEmployee,
   addClientWorkHistory,
+  changeClientStatus,
 } from "../controllers/client.controller.js";
 
 const router = Router();
@@ -24,6 +25,7 @@ router.get("/:id", getClientDetails);
 // Only firm owners and admins can register or edit clients.
 router.post("/", requireRole("OWNER", "ADMIN"), addClient);
 router.patch("/:id", requireRole("OWNER", "ADMIN"), editClient);
+router.patch("/:id/status", requireRole("OWNER", "ADMIN"), changeClientStatus);
 
 // Only owners and admins can assign employees.
 router.post(

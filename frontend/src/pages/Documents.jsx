@@ -45,6 +45,7 @@ export default function Documents() {
   const [loading, setLoading] = useState(true);
   const [uploading, setUploading] = useState(false);
   const [processingId, setProcessingId] = useState(null);
+  const [deletingId, setDeletingId] = useState(null);
 
   const [reviewCategory, setReviewCategory] = useState("OTHER");
   const [reviewing, setReviewing] = useState(false);
@@ -201,6 +202,54 @@ export default function Documents() {
       setError(err.message || "Download failed.");
     }
   }
+  // Soft-delete a document
+  async function handleDeleteDocument(document) {
+    if (!document || deletingId) return;
+
+    const reason = window.prompt(
+      `Enter the reason for deleting "${document.fileName}":`,
+    );
+
+    if (reason === null) return;
+
+    const cleanReason = reason.trim();
+
+    if (cleanReason.length < 5) {
+      setError("Please enter a deletion reason of at least 5 characters.");
+      return;
+    }
+
+    if (cleanReason.length > 500) {
+      setError("Deletion reason cannot exceed 500 characters.");
+      return;
+    }
+
+    const confirmed = window.confirm(
+      `Delete "${document.fileName}"?\n\nThis will hide it from normal document operations. Its record and physical file will be retained.`,
+    );
+
+    if (!confirmed) return;
+
+    setError("");
+    setSuccess("");
+    setDeletingId(document.id);
+
+    try {
+      await api.deleteDocument(document.id, cleanReason);
+
+      if (selectedDocument?.id === document.id) {
+        setSelectedDocument(null);
+      }
+
+      setSuccess("Document deleted successfully.");
+      await loadPage();
+    } catch (err) {
+      setError(err.message || "Unable to delete document.");
+    } finally {
+      setDeletingId(null);
+    }
+  }
+
 
   // View extracted text from an existing document
   function handleViewExtractedText(document) {
@@ -566,13 +615,14 @@ export default function Documents() {
                     <td>
                       <div className="document-actions">
 
-                        <button
-                          className="text-button"
-                          type="button"
-                          onClick={() => handleDownload(document)}
-                        >
-                          Download
-                        </button>
+                      <button
+  className="danger-button"
+  type="button"
+  disabled={deletingId !== null || processingId !== null}
+  onClick={() => handleDeleteDocument(document)}
+>
+  {deletingId === document.id ? "Deleting..." : "Delete"}
+</button>
 
                         {(document.status === "UPLOADED" ||
                           document.status === "FAILED") && (
